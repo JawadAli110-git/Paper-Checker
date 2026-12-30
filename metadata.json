@@ -1,0 +1,6 @@
+{
+  "name": "Teach Matric — AI Paper Checker",
+  "description": "Sindh Board matric exam checking workspace for Teach Matric Karachi with AI marking for Sections B and C, OMR bubble scanning for Section A, versioned marking criteria, and CSV/PDF reporting.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

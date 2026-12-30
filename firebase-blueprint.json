@@ -1,0 +1,225 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator directory record for RBAC checks.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private staff profile document isolated to the user or an admin.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "role": { "type": "string", "enum": ["teacher", "admin"], "maxLength": 20 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "role", "createdAt"]
+    },
+    "SubjectCriteria": {
+      "title": "SubjectCriteria",
+      "description": "Active marking criteria document for one Sindh Board matric subject. Only admins may write.",
+      "type": "object",
+      "properties": {
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "currentVersionNumber": { "type": "number" },
+        "currentVersionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "currentText": { "type": "string", "minLength": 10, "maxLength": 15000 },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "subjectId",
+        "subjectName",
+        "currentVersionNumber",
+        "currentVersionId",
+        "currentText",
+        "updatedByUid",
+        "updatedByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CriteriaVersion": {
+      "title": "CriteriaVersion",
+      "description": "Immutable historical snapshot of a subject marking criteria version.",
+      "type": "object",
+      "properties": {
+        "versionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "versionNumber": { "type": "number" },
+        "text": { "type": "string", "minLength": 10, "maxLength": 15000 },
+        "changeNote": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "authorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "versionId",
+        "subjectId",
+        "versionNumber",
+        "text",
+        "changeNote",
+        "authorUid",
+        "authorName",
+        "createdAt"
+      ]
+    },
+    "Exam": {
+      "title": "Exam",
+      "description": "Scheduled subject exam with uploaded PDF answer key metadata and Section A OMR answer key.",
+      "type": "object",
+      "properties": {
+        "examId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "term": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "totalMarks": { "type": "number" },
+        "sectionAMarks": { "type": "number" },
+        "sectionBMarks": { "type": "number" },
+        "sectionCMarks": { "type": "number" },
+        "keyId": { "type": "string", "maxLength": 128 },
+        "keyFileName": { "type": "string", "maxLength": 200 },
+        "keyNotes": { "type": "string", "maxLength": 8000 },
+        "omrKey": { "type": "array" },
+        "criteriaVersionNumber": { "type": "number" },
+        "criteriaVersionId": { "type": "string", "maxLength": 128 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "examId",
+        "title",
+        "subjectId",
+        "subjectName",
+        "term",
+        "totalMarks",
+        "sectionAMarks",
+        "sectionBMarks",
+        "sectionCMarks",
+        "keyId",
+        "keyFileName",
+        "keyNotes",
+        "omrKey",
+        "criteriaVersionNumber",
+        "criteriaVersionId",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Student roster record mapping roll numbers to names locally; student names are never sent to AI.",
+      "type": "object",
+      "properties": {
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rollNumber": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "className": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["studentId", "rollNumber", "fullName", "className", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "GradedPaper": {
+      "title": "GradedPaper",
+      "description": "Checked student exam paper preserving original AI marks alongside final teacher marks, OMR marks, criteria version, and token cost.",
+      "type": "object",
+      "properties": {
+        "paperId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "examId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subjectId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rollNumber": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "criteriaVersionNumber": { "type": "number" },
+        "criteriaVersionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "omrAnswers": { "type": "array" },
+        "omrMarks": { "type": "number" },
+        "omrTotal": { "type": "number" },
+        "questions": { "type": "array" },
+        "aiTotal": { "type": "number" },
+        "teacherTotal": { "type": "number" },
+        "maxMarks": { "type": "number" },
+        "flaggedCount": { "type": "number" },
+        "overrideCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "needs_review", "finalized"], "maxLength": 32 },
+        "inputTokens": { "type": "number" },
+        "outputTokens": { "type": "number" },
+        "estimatedCostUsd": { "type": "number" },
+        "checkedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "checkedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "paperId",
+        "examId",
+        "subjectId",
+        "rollNumber",
+        "criteriaVersionNumber",
+        "criteriaVersionId",
+        "omrAnswers",
+        "omrMarks",
+        "omrTotal",
+        "questions",
+        "aiTotal",
+        "teacherTotal",
+        "maxMarks",
+        "flaggedCount",
+        "overrideCount",
+        "status",
+        "inputTokens",
+        "outputTokens",
+        "estimatedCostUsd",
+        "checkedByUid",
+        "checkedByName",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Administrator registry for verifying RBAC privileges."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private staff user profile documents."
+    },
+    "/criteria/{subjectId}": {
+      "schema": { "$ref": "#/entities/SubjectCriteria" },
+      "description": "Active Sindh Board marking criteria per subject (admin write, verified staff read)."
+    },
+    "/criteria/{subjectId}/versions/{versionId}": {
+      "schema": { "$ref": "#/entities/CriteriaVersion" },
+      "description": "Immutable version history snapshots under each subject criteria."
+    },
+    "/exams/{examId}": {
+      "schema": { "$ref": "#/entities/Exam" },
+      "description": "Exam definitions linked to uploaded PDF answer keys and OMR keys."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/Student" },
+      "description": "Student roster records mapping roll numbers to names."
+    },
+    "/papers/{paperId}": {
+      "schema": { "$ref": "#/entities/GradedPaper" },
+      "description": "Checked student papers storing AI original marks, teacher final marks, OMR marks, criteria version, and token usage."
+    }
+  }
+}
