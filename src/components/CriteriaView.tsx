@@ -43,6 +43,7 @@ export function CriteriaView({
 
   const isAdmin = user.role === 'admin';
   const missingAnyCriteria = SUBJECTS.some((s) => !criteriaMap[s.id]);
+  const hasUnsavedChanges = draftText.trim() !== (active?.currentText || '').trim();
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,12 +85,12 @@ export function CriteriaView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-neutral-200">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-slate-200">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-neutral-950">
-            Marking Criteria & Versions
+          <h1 className="text-2xl font-bold tracking-tight text-slate-950">
+            Marking Criteria &amp; Versions
           </h1>
-          <p className="text-sm text-neutral-600 mt-1">
+          <p className="text-sm text-slate-600 mt-1">
             Written once per subject and stored outside program code so every paper is checked with identical rules.
           </p>
         </div>
@@ -99,16 +100,19 @@ export function CriteriaView({
             type="button"
             onClick={handleInitAll}
             disabled={initializing}
-            className="h-10 px-4 text-sm font-medium bg-neutral-950 text-white hover:bg-neutral-800 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+            className="h-10 px-4 rounded-lg text-sm font-semibold bg-slate-950 text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             {initializing ? 'Initializing...' : 'Initialize All 7 Sindh Board Criteria'}
           </button>
         )}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
         {/* Subject Selector List */}
-        <nav aria-label="Subjects" className="lg:col-span-3 border border-neutral-200 divide-y divide-neutral-200">
+        <nav
+          aria-label="Subjects"
+          className="lg:col-span-3 bg-white border border-slate-200 rounded-xl overflow-x-auto lg:overflow-hidden flex lg:flex-col divide-x lg:divide-x-0 lg:divide-y divide-slate-200"
+        >
           {SUBJECTS.map((subj) => {
             const crit = criteriaMap[subj.id];
             const isSelected = subj.id === selectedSubject;
@@ -116,18 +120,19 @@ export function CriteriaView({
               <button
                 key={subj.id}
                 type="button"
+                aria-current={isSelected ? 'true' : undefined}
                 onClick={() => setSelectedSubject(subj.id)}
-                className={`w-full text-left px-4 py-3 flex items-center justify-between transition-colors ${
+                className={`shrink-0 lg:shrink lg:w-full text-left px-4 py-3 lg:py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer ${
                   isSelected
-                    ? 'bg-neutral-950 text-white'
-                    : 'bg-white text-neutral-900 hover:bg-neutral-50'
+                    ? 'bg-slate-950 text-white'
+                    : 'bg-white text-slate-900 hover:bg-slate-50'
                 }`}
               >
-                <div>
-                  <div className="text-sm font-medium">{subj.name}</div>
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold whitespace-nowrap">{subj.name}</div>
                   <div
-                    className={`text-xs font-mono ${
-                      isSelected ? 'text-neutral-300' : 'text-neutral-500'
+                    className={`text-xs font-mono mt-0.5 whitespace-nowrap ${
+                      isSelected ? 'text-slate-300' : 'text-slate-500'
                     }`}
                   >
                     {subj.shortCode} · {crit ? `v${crit.currentVersionNumber}` : 'Not set'}
@@ -135,8 +140,8 @@ export function CriteriaView({
                 </div>
                 {subj.supportsSearchVerification && (
                   <span
-                    className={`text-[11px] ${
-                      isSelected ? 'text-neutral-300' : 'text-neutral-500'
+                    className={`hidden sm:inline text-[11px] font-medium whitespace-nowrap ${
+                      isSelected ? 'text-indigo-300' : 'text-indigo-700'
                     }`}
                   >
                     Web verify
@@ -148,46 +153,67 @@ export function CriteriaView({
         </nav>
 
         {/* Active Criteria Editor + Version History */}
-        <div className="lg:col-span-9 space-y-8">
-          <div className="border border-neutral-200 p-6 space-y-5">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-neutral-200">
+        <div className="lg:col-span-9 space-y-8 min-w-0">
+          <div className="bg-white border border-slate-200 rounded-xl p-4 sm:p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-200">
               <div>
-                <h2 className="text-lg font-bold text-neutral-950">{subjectDef.name}</h2>
-                <p className="text-xs text-neutral-500 mt-0.5 font-mono tabular-nums">
+                <h2 className="text-lg font-bold text-slate-950">{subjectDef.name}</h2>
+                <p className="text-xs text-slate-500 mt-0.5 font-mono tabular-nums">
                   {active
                     ? `Active version v${active.currentVersionNumber} · Updated by ${active.updatedByName} · ${new Date(active.updatedAt).toLocaleDateString()}`
                     : 'No marking criteria saved yet for this subject.'}
                 </p>
               </div>
-              {!isAdmin && (
-                <div className="inline-flex items-center gap-1.5 text-xs text-neutral-600">
+              {!isAdmin ? (
+                <div className="inline-flex items-center gap-1.5 text-xs text-slate-600">
                   <Lock className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Admin-only editing</span>
                 </div>
-              )}
+              ) : hasUnsavedChanges ? (
+                <div className="flex items-center gap-3 text-xs">
+                  <span className="font-medium text-amber-700">Unsaved edits</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDraftText(active?.currentText || '');
+                      setChangeNote('');
+                      setError(null);
+                    }}
+                    className="inline-flex items-center gap-1 font-semibold text-slate-700 hover:text-slate-950 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                    <span>Discard</span>
+                  </button>
+                </div>
+              ) : null}
             </div>
 
             {error && (
-              <div role="alert" className="border border-red-200 bg-red-50/60 px-4 py-3 text-sm text-red-800">
+              <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
                 {error}
               </div>
             )}
 
             {feedback && (
-              <div className="border border-emerald-200 bg-emerald-50/60 px-4 py-3 text-sm text-emerald-800 flex items-center gap-2">
-                <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 flex items-center gap-2">
+                <Check className="w-4 h-4 shrink-0 text-emerald-700" aria-hidden="true" />
                 <span>{feedback}</span>
               </div>
             )}
 
             <form onSubmit={handleSave} className="space-y-4">
               <div>
-                <label
-                  htmlFor="criteria-text-editor"
-                  className="block text-xs font-semibold text-neutral-700 mb-1.5"
-                >
-                  Official Subject Marking Rules (Sent Verbatim to AI)
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label
+                    htmlFor="criteria-text-editor"
+                    className="block text-xs font-semibold text-slate-700"
+                  >
+                    Official Subject Marking Rules (Sent Verbatim to AI)
+                  </label>
+                  <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                    {draftText.length.toLocaleString()} / 15,000 chars
+                  </span>
+                </div>
                 <textarea
                   id="criteria-text-editor"
                   rows={12}
@@ -195,10 +221,10 @@ export function CriteriaView({
                   onChange={(e) => setDraftText(e.target.value)}
                   readOnly={!isAdmin}
                   placeholder={`Write the Sindh Board marking rules for ${subjectDef.name}...`}
-                  className={`w-full p-3.5 text-sm leading-relaxed border border-neutral-300 font-sans ${
+                  className={`w-full p-4 rounded-xl text-sm leading-relaxed border border-slate-300 font-sans ${
                     isAdmin
-                      ? 'bg-white text-neutral-950 focus:border-neutral-950'
-                      : 'bg-neutral-50 text-neutral-700 cursor-default'
+                      ? 'bg-white text-slate-950 focus:border-indigo-600'
+                      : 'bg-slate-50 text-slate-700 cursor-default'
                   }`}
                 />
               </div>
@@ -208,7 +234,7 @@ export function CriteriaView({
                   <div className="flex-1">
                     <label
                       htmlFor="criteria-change-note"
-                      className="block text-xs font-semibold text-neutral-700 mb-1.5"
+                      className="block text-xs font-semibold text-slate-700 mb-1.5"
                     >
                       Version Change Note (Required for Audit Trail)
                     </label>
@@ -218,13 +244,13 @@ export function CriteriaView({
                       value={changeNote}
                       onChange={(e) => setChangeNote(e.target.value)}
                       placeholder="e.g., Clarified 4-part numerical scaling for 6-mark Section C questions"
-                      className="w-full h-10 px-3 text-sm border border-neutral-300 bg-white text-neutral-950 focus:border-neutral-950"
+                      className="w-full h-10 px-3 rounded-lg text-sm border border-slate-300 bg-white text-slate-950 focus:border-indigo-600"
                     />
                   </div>
                   <button
                     type="submit"
                     disabled={saving}
-                    className="h-10 px-5 text-sm font-medium bg-neutral-950 text-white hover:bg-neutral-800 disabled:opacity-50 transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+                    className="h-10 px-5 rounded-lg text-sm font-semibold bg-slate-950 text-white hover:bg-indigo-700 disabled:opacity-50 transition-colors inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Save className="w-4 h-4" aria-hidden="true" />
                     <span>
@@ -241,34 +267,33 @@ export function CriteriaView({
           {/* Version History Audit Trail */}
           <section className="space-y-3">
             <div className="flex items-center gap-2">
-              <History className="w-4 h-4 text-neutral-700" aria-hidden="true" />
-              <h3 className="text-base font-bold text-neutral-950">
+              <History className="w-4 h-4 text-slate-700" aria-hidden="true" />
+              <h3 className="text-base font-bold text-slate-950">
                 Version History ({active?.versions?.length || 0})
               </h3>
             </div>
 
             {!active || active.versions.length === 0 ? (
-              <div className="border border-neutral-200 p-6 text-sm text-neutral-500">
+              <div className="bg-white border border-slate-200 rounded-xl p-6 text-sm text-slate-500">
                 No saved versions yet for {subjectDef.name}.
               </div>
             ) : (
-              <div className="border border-neutral-200 divide-y divide-neutral-200">
+              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden divide-y divide-slate-200">
                 {active.versions.map((ver) => {
                   const isExpanded = expandedVersionId === ver.versionId;
                   const isCurrent = ver.versionNumber === active.currentVersionNumber;
                   return (
-                    <div key={ver.versionId} className="p-4 space-y-2">
+                    <div key={ver.versionId} className="p-4 space-y-2 hover:bg-slate-50/50 transition-colors">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <div className="space-y-0.5">
-                          <div className="text-sm font-semibold text-neutral-950 flex items-center gap-2">
+                        <div className="space-y-1 min-w-0">
+                          <div className="text-sm font-semibold text-slate-950 flex items-center gap-2">
                             <span className="font-mono tabular-nums">v{ver.versionNumber}</span>
                             {isCurrent && (
-                              <span className="text-xs font-normal text-emerald-700">· Active</span>
+                              <span className="text-xs font-medium text-emerald-700">· Active</span>
                             )}
-                            <span className="text-neutral-400">·</span>
-                            <span className="font-normal text-neutral-700">{ver.changeNote}</span>
                           </div>
-                          <div className="text-xs text-neutral-500">
+                          <div className="text-sm text-slate-700">{ver.changeNote}</div>
+                          <div className="text-xs text-slate-500">
                             {ver.authorName} · {new Date(ver.createdAt).toLocaleString()}
                           </div>
                         </div>
@@ -279,7 +304,7 @@ export function CriteriaView({
                             onClick={() =>
                               setExpandedVersionId(isExpanded ? null : ver.versionId)
                             }
-                            className="text-xs font-medium text-neutral-900 underline underline-offset-4 hover:text-neutral-600 whitespace-nowrap"
+                            className="text-xs font-semibold text-indigo-700 hover:text-indigo-900 whitespace-nowrap cursor-pointer"
                           >
                             {isExpanded ? 'Hide Text' : 'Inspect Text'}
                           </button>
@@ -290,7 +315,7 @@ export function CriteriaView({
                                 setDraftText(ver.text);
                                 setChangeNote(`Restored text from v${ver.versionNumber}`);
                               }}
-                              className="inline-flex items-center gap-1 text-xs font-medium text-neutral-700 hover:text-neutral-950 whitespace-nowrap"
+                              className="inline-flex items-center gap-1 text-xs font-medium text-slate-700 hover:text-slate-950 whitespace-nowrap cursor-pointer"
                             >
                               <RotateCcw className="w-3 h-3" aria-hidden="true" />
                               <span>Load into Editor</span>
@@ -300,7 +325,7 @@ export function CriteriaView({
                       </div>
 
                       {isExpanded && (
-                        <pre className="mt-2 p-3.5 bg-neutral-50 border border-neutral-200 text-xs text-neutral-800 whitespace-pre-wrap font-sans leading-relaxed">
+                        <pre className="mt-2 p-4 rounded-lg bg-slate-50 border border-slate-200 text-xs text-slate-800 whitespace-pre-wrap font-sans leading-relaxed">
                           {ver.text}
                         </pre>
                       )}

@@ -307,7 +307,7 @@ export function renderOmrSheetCanvas(
   // Header
   ctx.fillStyle = '#0a0a0a';
   ctx.font = 'bold 22px sans-serif';
-  ctx.fillText('TEACH MATRIC — SECTION A OMR SHEET', 64, 62);
+  ctx.fillText('MARKDESK — SECTION A OMR SHEET', 64, 62);
   ctx.font = '14px monospace';
   ctx.fillStyle = '#404040';
   ctx.fillText(`EXAM: ${examTitle.slice(0, 48)}`, 64, 92);

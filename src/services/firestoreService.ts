@@ -81,6 +81,7 @@ export async function ensureStaffProfile(
     role: isAdmin ? 'admin' : 'teacher',
     emailVerified,
     isDemo: false,
+    authProvider: 'firebase',
   };
 }
 

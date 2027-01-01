@@ -84,7 +84,7 @@ export function exportExamResultsPdf(
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(16);
-  doc.text('Teach Matric — Sindh Board Exam Result Sheet', 40, 44);
+  doc.text('MarkDesk — Sindh Board Exam Result Sheet', 40, 44);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(10);
@@ -151,7 +151,7 @@ export function exportExamResultsPdf(
   });
 
   const safeName = exam.title.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-  doc.save(`teach-matric-${safeName}-results.pdf`);
+  doc.save(`markdesk-${safeName}-results.pdf`);
 }
 
 export function exportStudentMarksheetPdf(
@@ -163,7 +163,7 @@ export function exportStudentMarksheetPdf(
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(16);
-  doc.text('Teach Matric — Individual Checked Paper Report', 40, 46);
+  doc.text('MarkDesk — Individual Checked Paper Report', 40, 46);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(10);
@@ -211,5 +211,5 @@ export function exportStudentMarksheetPdf(
     },
   });
 
-  doc.save(`teach-matric-roll-${paper.rollNumber}-${exam.subjectId}.pdf`);
+  doc.save(`markdesk-roll-${paper.rollNumber}-${exam.subjectId}.pdf`);
 }

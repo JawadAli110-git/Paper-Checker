@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
@@ -7,10 +7,14 @@ import {
   Download,
   ExternalLink,
   Plus,
+  RotateCcw,
+  RotateCw,
   Save,
   ShieldCheck,
   Sparkles,
   Trash2,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import type {
   AuthUser,
@@ -70,7 +74,6 @@ function generateSampleMathsSheetDataUrl(rollNo: string): string {
   ctx.fillStyle = '#fdfdf9';
   ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // Ruled notebook lines
   ctx.strokeStyle = '#e5e7eb';
   ctx.lineWidth = 1;
   for (let y = 120; y < 940; y += 34) {
@@ -79,7 +82,6 @@ function generateSampleMathsSheetDataUrl(rollNo: string): string {
     ctx.lineTo(720, y);
     ctx.stroke();
   }
-  // Red margin
   ctx.strokeStyle = '#fca5a5';
   ctx.beginPath();
   ctx.moveTo(96, 0);
@@ -88,12 +90,11 @@ function generateSampleMathsSheetDataUrl(rollNo: string): string {
 
   ctx.fillStyle = '#111827';
   ctx.font = 'bold 18px sans-serif';
-  ctx.fillText(`TEACH MATRIC ANSWER SHEET — ROLL NO: ${rollNo}`, 110, 56);
+  ctx.fillText(`MARKDESK ANSWER SHEET — ROLL NO: ${rollNo}`, 110, 56);
   ctx.font = '14px monospace';
   ctx.fillStyle = '#374151';
   ctx.fillText('Subject: Mathematics (Class X)   |   Section B & C', 110, 84);
 
-  // Simulated student ink handwriting
   ctx.fillStyle = '#1d3557';
   ctx.font = 'italic 19px Georgia, serif';
   const lines = [
@@ -165,6 +166,11 @@ export function CheckPaperView({
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  // HCI Direct Manipulation states for inspecting scanned answer sheets
+  const [zoom, setZoom] = useState(1);
+  const [rotation, setRotation] = useState(0);
+  const [isDraggingPage, setIsDraggingPage] = useState(false);
+
   useEffect(() => {
     if (initialPaper) {
       setSelectedExamId(initialPaper.examId);
@@ -179,6 +185,8 @@ export function CheckPaperView({
       setLockedCriteriaVersion(initialPaper.criteriaVersionNumber);
       setLockedCriteriaVersionId(initialPaper.criteriaVersionId);
       setPages([]);
+      setZoom(1);
+      setRotation(0);
       setError(null);
       setToast(null);
     }
@@ -190,7 +198,8 @@ export function CheckPaperView({
     return map;
   }, [students]);
 
-  const matchedStudent = studentsByRoll[sanitizeRollNumber(rollNumber)];
+  const cleanRollNow = sanitizeRollNumber(rollNumber);
+  const matchedStudent = studentsByRoll[cleanRollNow];
   const omrScored = useMemo(
     () => scoreOmrResponses(omrAnswers, exam?.omrKey || []),
     [omrAnswers, exam]
@@ -211,6 +220,11 @@ export function CheckPaperView({
   const isLockedForTeacher =
     isExistingPaper && paperStatus === 'finalized' && user.role !== 'admin';
 
+  // HCI Guided 3-Step Workflow Status
+  const step1Done = Boolean(exam && cleanRollNow);
+  const step2Done = questions.length > 0 || pages.some((p) => p.checked);
+  const step3Done = isExistingPaper && paperStatus === 'finalized' && totals.flaggedCount === 0;
+
   const startFreshPaper = (nextExamId?: string) => {
     const targetExam = exams.find((e) => e.examId === (nextExamId || selectedExamId)) || exam;
     const crit = targetExam ? criteriaMap[targetExam.subjectId] : undefined;
@@ -227,6 +241,8 @@ export function CheckPaperView({
     setLockedCriteriaVersionId(crit?.currentVersionId || 'v1');
     setPages([]);
     setActivePageIndex(0);
+    setZoom(1);
+    setRotation(0);
     setError(null);
     setToast(null);
   };
@@ -246,6 +262,8 @@ export function CheckPaperView({
     setLockedCriteriaVersion(found.criteriaVersionNumber);
     setLockedCriteriaVersionId(found.criteriaVersionId);
     setPages([]);
+    setZoom(1);
+    setRotation(0);
     setError(null);
     setToast(`Loaded Roll No ${found.rollNumber}.`);
   };
@@ -277,6 +295,8 @@ export function CheckPaperView({
               },
             ];
             setActivePageIndex(next.length - 1);
+            setZoom(1);
+            setRotation(0);
             return next;
           });
         };
@@ -323,6 +343,8 @@ export function CheckPaperView({
     };
     setPages([page]);
     setActivePageIndex(0);
+    setZoom(1);
+    setRotation(0);
 
     const sampleQuestions = normalizeAiQuestions([
       {
@@ -344,7 +366,7 @@ export function CheckPaperView({
       {
         question_number: 'B-3',
         section: 'B',
-        marks_given: 2.25, // Intentionally tests 0.5-step rounding (2.25 -> 2.5)
+        marks_given: 2.25,
         total_marks: 5,
         remark: 'Substitution x=2 started correctly, but expansion line is smudged/overwritten. Flagged for teacher verification.',
         needs_review: true,
@@ -395,7 +417,6 @@ export function CheckPaperView({
         throw new Error('Could not obtain Google authentication token. Please sign in again.');
       }
 
-      // Privacy-safe payload: ONLY roll number + image + key + criteria (NEVER student name)
       const payload = buildSafeAiGradePayload({
         rollNumber: cleanRoll,
         subjectId: exam.subjectId,
@@ -415,7 +436,7 @@ export function CheckPaperView({
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ ...payload, examId: exam.examId }),
       });
 
       const data = await res.json();
@@ -537,28 +558,63 @@ export function CheckPaperView({
     }
   };
 
+  // Keep latest save callback in a ref so Ctrl/Cmd+S listener is bound ONCE (prevents re-binding lag on every keystroke)
+  const quickSaveRef = useRef<() => void>(() => {});
+  quickSaveRef.current = () => {
+    if (!saving && !isLockedForTeacher && exam && cleanRollNow) {
+      void handleSave('draft');
+    }
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        quickSaveRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const examPapers = useMemo(
+    () => (exam ? papers.filter((p) => p.examId === exam.examId) : []),
+    [papers, exam]
+  );
+
   if (!exam) {
     return (
-      <div className="border border-neutral-200 p-10 text-center space-y-2">
-        <h2 className="text-base font-bold">No exams available yet</h2>
-        <p className="text-sm text-neutral-600">
-          Create an exam and upload its PDF answer key in Exams &amp; Keys first.
+      <div className="bg-white border border-slate-200 rounded-xl p-8 sm:p-10 text-center space-y-2 max-w-xl mx-auto">
+        <h2 className="text-base font-bold text-slate-950">
+          {user.role === 'admin'
+            ? 'No exams available yet'
+            : 'Access Pending — No Classes Assigned Yet'}
+        </h2>
+        <p className="text-sm text-slate-600">
+          {user.role === 'admin'
+            ? 'Create an exam and upload its PDF answer key in Exams & Keys first.'
+            : `Newly registered accounts do not have direct access to answer keys or paper checking. Ask your Administrator to assign ${user.email} to a Class and Subject in Classes & Checkers.`}
         </p>
       </div>
     );
   }
 
-  const examPapers = papers.filter((p) => p.examId === exam.examId);
   const activePage = pages[activePageIndex] || null;
+  const verifiedQuestionsCount = questions.filter((q) => !q.needsReview).length;
+  const gradeDisabledHint = !activePage
+    ? 'Upload or scan a page image to check with AI.'
+    : !cleanRollNow
+    ? 'Enter student Roll Number to check with AI.'
+    : null;
 
   return (
     <div className="space-y-6">
-      {/* Top Workbench Controls */}
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-neutral-200">
+      {/* Top Workbench Header */}
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-slate-200">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-neutral-950">Check Papers</h1>
-          <p className="text-sm text-neutral-600 mt-1 flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4 text-neutral-800 shrink-0" aria-hidden="true" />
+          <h1 className="text-2xl font-bold tracking-tight text-slate-950">Check Papers</h1>
+          <p className="text-sm text-slate-600 mt-1 flex items-center gap-1.5">
+            <ShieldCheck className="w-4 h-4 text-indigo-700 shrink-0" aria-hidden="true" />
             <span>
               Privacy active: only Roll Number and page images go to AI — student names stay local.
             </span>
@@ -569,7 +625,7 @@ export function CheckPaperView({
           <button
             type="button"
             onClick={() => startFreshPaper()}
-            className="h-9 px-3.5 text-xs font-medium border border-neutral-300 bg-white text-neutral-900 hover:bg-neutral-50 whitespace-nowrap"
+            className="h-10 px-3.5 rounded-lg text-xs font-medium border border-slate-300 bg-white text-slate-900 hover:bg-slate-100 transition-colors whitespace-nowrap cursor-pointer"
           >
             New Student Paper
           </button>
@@ -608,7 +664,7 @@ export function CheckPaperView({
                   matchedStudent
                 )
               }
-              className="h-9 px-3.5 text-xs font-medium border border-neutral-300 bg-white text-neutral-900 hover:bg-neutral-50 inline-flex items-center gap-1.5 whitespace-nowrap"
+              className="h-10 px-3.5 rounded-lg text-xs font-medium border border-slate-300 bg-white text-slate-900 hover:bg-slate-100 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Mark Sheet PDF</span>
@@ -617,28 +673,91 @@ export function CheckPaperView({
         </div>
       </div>
 
-      {/* Exam + Roll Number + Mode Bar */}
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
+      {/* HCI Heuristic #1: Live 3-Step Checking Progress Stepper */}
+      <ol
+        aria-label="Paper checking progress"
+        className="grid grid-cols-1 sm:grid-cols-3 gap-3"
+      >
+        {[
+          {
+            num: '1',
+            title: 'Select Exam & Roll No',
+            desc: step1Done ? `${exam.subjectName} · Roll ${cleanRollNow}` : 'Enter roll number below',
+            done: step1Done,
+            active: !step1Done,
+          },
+          {
+            num: '2',
+            title: 'Scan & Check Sheet',
+            desc: step2Done
+              ? `${questions.length} question${questions.length === 1 ? '' : 's'} extracted`
+              : 'Upload or snap student page',
+            done: step2Done,
+            active: step1Done && !step2Done,
+          },
+          {
+            num: '3',
+            title: 'Verify & Finalize',
+            desc: step3Done
+              ? `Finalized · ${totals.teacherTotal}/${totals.maxMarks}`
+              : totals.flaggedCount > 0
+              ? `${totals.flaggedCount} flagged to verify`
+              : 'Review marks & press Ctrl+S',
+            done: step3Done,
+            active: step2Done && !step3Done,
+          },
+        ].map((step) => (
+          <li
+            key={step.num}
+            className={`px-4 py-3 rounded-xl border bg-white flex items-center gap-3 transition-colors ${
+              step.active
+                ? 'border-indigo-400 bg-indigo-50/30'
+                : step.done
+                ? 'border-emerald-200'
+                : 'border-slate-200'
+            }`}
+          >
+            <span
+              className={`w-6 h-6 rounded-full text-xs font-mono font-bold inline-flex items-center justify-center shrink-0 ${
+                step.done
+                  ? 'bg-emerald-700 text-white'
+                  : step.active
+                  ? 'bg-indigo-700 text-white'
+                  : 'bg-slate-200 text-slate-600'
+              }`}
+            >
+              {step.done ? <Check className="w-3.5 h-3.5" aria-hidden="true" /> : step.num}
+            </span>
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-slate-950 truncate">{step.title}</div>
+              <div className="text-[11px] text-slate-500 truncate">{step.desc}</div>
+            </div>
+          </li>
+        ))}
+      </ol>
+
+      {/* Exam + Roll Number + Resume Controls */}
+      <div className="bg-white border border-slate-200 rounded-xl p-4 grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
         <div className="md:col-span-4 min-w-0">
-          <label htmlFor="check-exam-select" className="block text-xs font-semibold text-neutral-700 mb-1">
+          <label htmlFor="check-exam-select" className="block text-xs font-semibold text-slate-700 mb-1.5">
             Exam &amp; Key
           </label>
           <select
             id="check-exam-select"
             value={exam.examId}
             onChange={(e) => startFreshPaper(e.target.value)}
-            className="w-full h-10 px-3 text-sm border border-neutral-300 bg-white truncate"
+            className="w-full h-10 px-3 rounded-lg text-sm border border-slate-300 bg-white text-slate-900 truncate"
           >
             {exams.map((ex) => (
               <option key={ex.examId} value={ex.examId}>
-                {ex.title}
+                {ex.className ? `${ex.className} · ` : ''}{ex.title}
               </option>
             ))}
           </select>
         </div>
 
         <div className="md:col-span-2 min-w-0">
-          <label htmlFor="check-roll-input" className="block text-xs font-semibold text-neutral-700 mb-1">
+          <label htmlFor="check-roll-input" className="block text-xs font-semibold text-slate-700 mb-1.5">
             Roll Number
           </label>
           <input
@@ -648,7 +767,7 @@ export function CheckPaperView({
             value={rollNumber}
             onChange={(e) => setRollNumber(e.target.value)}
             placeholder="e.g., TM-1005"
-            className="w-full h-10 px-3 text-sm font-mono border border-neutral-300 bg-white"
+            className="w-full h-10 px-3 rounded-lg text-sm font-mono border border-slate-300 bg-white text-slate-950"
           />
           <datalist id="student-roll-options">
             {students.map((s) => (
@@ -660,7 +779,7 @@ export function CheckPaperView({
         </div>
 
         <div className="md:col-span-3 min-w-0">
-          <label htmlFor="check-resume-paper" className="block text-xs font-semibold text-neutral-700 mb-1">
+          <label htmlFor="check-resume-paper" className="block text-xs font-semibold text-slate-700 mb-1.5">
             Or Load Checked Paper ({examPapers.length})
           </label>
           <select
@@ -669,7 +788,7 @@ export function CheckPaperView({
             onChange={(e) => {
               if (e.target.value) handleLoadExistingPaper(e.target.value);
             }}
-            className="w-full h-10 px-3 text-sm border border-neutral-300 bg-white truncate"
+            className="w-full h-10 px-3 rounded-lg text-sm border border-slate-300 bg-white text-slate-900 truncate"
           >
             <option value="">— Current / New Paper —</option>
             {examPapers.map((p) => (
@@ -681,10 +800,14 @@ export function CheckPaperView({
         </div>
 
         <div className="md:col-span-3 min-w-0">
-          <div className="text-xs font-semibold text-neutral-700 mb-1">Roster Lookup (Local)</div>
+          <div className="text-xs font-semibold text-slate-700 mb-1.5">Roster Lookup (Local)</div>
           <div
             title={matchedStudent ? `${matchedStudent.fullName} (${matchedStudent.className})` : 'Roll not in roster'}
-            className="h-10 px-3 flex items-center text-xs bg-neutral-50 border border-neutral-200 text-neutral-700 truncate"
+            className={`h-10 px-3 rounded-lg flex items-center text-xs border truncate ${
+              matchedStudent
+                ? 'bg-emerald-50/50 border-emerald-200 text-emerald-900 font-medium'
+                : 'bg-slate-50 border-slate-200 text-slate-600'
+            }`}
           >
             {matchedStudent ? `${matchedStudent.fullName} · ${matchedStudent.className}` : 'Roll not in roster'}
           </div>
@@ -692,17 +815,21 @@ export function CheckPaperView({
       </div>
 
       {/* Section Tabs (Sections B & C vs Section A OMR) */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-neutral-200">
-        <div role="tablist" aria-label="Paper sections" className="flex items-center gap-6">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-4 border-b border-slate-200">
+        <div
+          role="tablist"
+          aria-label="Paper sections"
+          className="flex items-center gap-5 overflow-x-auto max-w-full -mb-px"
+        >
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'bc'}
             onClick={() => setActiveTab('bc')}
-            className={`pb-3 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap ${
+            className={`pb-3 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'bc'
-                ? 'border-neutral-950 text-neutral-950'
-                : 'border-transparent text-neutral-500 hover:text-neutral-900'
+                ? 'border-indigo-700 text-slate-950'
+                : 'border-transparent text-slate-500 hover:text-slate-900'
             }`}
           >
             Sections B &amp; C — AI Checking ({totals.teacherSectionBCTotal} marks)
@@ -712,31 +839,33 @@ export function CheckPaperView({
             role="tab"
             aria-selected={activeTab === 'omr'}
             onClick={() => setActiveTab('omr')}
-            className={`pb-3 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap ${
+            className={`pb-3 text-sm font-semibold border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'omr'
-                ? 'border-neutral-950 text-neutral-950'
-                : 'border-transparent text-neutral-500 hover:text-neutral-900'
+                ? 'border-indigo-700 text-slate-950'
+                : 'border-transparent text-slate-500 hover:text-slate-900'
             }`}
           >
-            Section A — OMR Bubble Sheet ({totals.omrMarks}/{totals.omrTotal})
+            Section A — OMR ({totals.omrMarks}/{totals.omrTotal})
           </button>
         </div>
 
-        <div className="pb-3 flex items-center gap-4 text-xs text-neutral-600 font-mono tabular-nums">
-          <span>Criteria v{lockedCriteriaVersion}</span>
-          <span>·</span>
-          <span>Key: {exam.keyFileName}</span>
+        <div className="pb-2.5 sm:pb-3 flex flex-wrap items-center gap-2 text-xs text-slate-500 font-mono tabular-nums min-w-0">
+          <span>{exam.className}</span>
+          <span aria-hidden="true">·</span>
+          <span>v{lockedCriteriaVersion}</span>
+          <span aria-hidden="true">·</span>
+          <span className="truncate max-w-[200px]">Key: {exam.keyFileName}</span>
         </div>
       </div>
 
       {error && (
-        <div role="alert" className="border border-red-200 bg-red-50/60 px-4 py-3 text-sm text-red-800">
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
           {error}
         </div>
       )}
       {toast && (
-        <div className="border border-emerald-200 bg-emerald-50/60 px-4 py-3 text-sm text-emerald-900 flex items-center gap-2">
-          <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900 flex items-center gap-2">
+          <Check className="w-4 h-4 shrink-0 text-emerald-700" aria-hidden="true" />
           <span>{toast}</span>
         </div>
       )}
@@ -750,28 +879,28 @@ export function CheckPaperView({
         />
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Pane: Scanned Page Capture & Preview */}
-          <div className="lg:col-span-5 border border-neutral-200 p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-neutral-200">
+          {/* Left Pane: Scanned Page Capture & Interactive Zoom/Rotate Viewer */}
+          <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
               <div>
-                <h2 className="text-sm font-bold text-neutral-950">Scanned Answer Page</h2>
-                <p className="text-xs text-neutral-500">
-                  Capture with phone camera or upload scanned sheets.
+                <h2 className="text-sm font-bold text-slate-950">Scanned Answer Page</h2>
+                <p className="text-xs text-slate-500">
+                  Drag &amp; drop, capture with phone camera, or upload scans.
                 </p>
               </div>
-              <label className="inline-flex items-center gap-1.5 text-xs text-neutral-700 cursor-pointer select-none">
+              <label className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={useHighThinking}
                   onChange={(e) => setUseHighThinking(e.target.checked)}
-                  className="accent-neutral-950"
+                  className="accent-indigo-700"
                 />
                 <span>Deep reasoning</span>
               </label>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <label className="h-9 px-3.5 text-xs font-medium bg-neutral-950 text-white hover:bg-neutral-800 cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap">
+              <label className="h-10 px-3.5 rounded-lg text-xs font-semibold bg-slate-950 text-white hover:bg-indigo-700 transition-colors cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap">
                 <Camera className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Scan / Upload Page</span>
                 <input
@@ -788,7 +917,7 @@ export function CheckPaperView({
                 type="button"
                 onClick={handleGradeActivePage}
                 disabled={grading || !activePage}
-                className="h-9 px-3.5 text-xs font-medium border border-neutral-950 bg-white text-neutral-950 hover:bg-neutral-100 disabled:opacity-40 inline-flex items-center gap-1.5 whitespace-nowrap"
+                className="h-10 px-3.5 rounded-lg text-xs font-semibold border border-indigo-700 bg-indigo-50/60 text-indigo-900 hover:bg-indigo-100 disabled:opacity-45 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>{grading ? 'Checking with AI...' : 'Check Page with AI'}</span>
@@ -798,97 +927,202 @@ export function CheckPaperView({
                 <button
                   type="button"
                   onClick={handleLoadSampleMathsScan}
-                  className="h-9 px-3 text-xs font-medium border border-neutral-300 text-neutral-700 hover:bg-neutral-50 whitespace-nowrap"
+                  className="h-10 px-3 rounded-lg text-xs font-medium border border-slate-300 text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
                 >
                   Load Sample Scan
                 </button>
               )}
             </div>
 
-            {/* Page Thumbnails Strip */}
-            {pages.length > 0 && (
-              <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                {pages.map((p, idx) => (
+            {gradeDisabledHint && !grading && (
+              <p className="text-[11px] text-slate-500">{gradeDisabledHint}</p>
+            )}
+
+            {/* Page Thumbnails + Interactive Zoom/Rotate Controls */}
+            {activePage && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex items-center gap-1.5 overflow-x-auto">
+                  {pages.map((p, idx) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        setActivePageIndex(idx);
+                        setZoom(1);
+                        setRotation(0);
+                      }}
+                      className={`h-8 px-2.5 rounded-md text-xs font-mono border shrink-0 transition-colors cursor-pointer ${
+                        idx === activePageIndex
+                          ? 'border-slate-950 bg-slate-950 text-white'
+                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      Page {idx + 1} {p.checked ? '✓' : ''}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Direct Manipulation Zoom & Rotate Toolbar */}
+                <div className="inline-flex items-center gap-1 bg-slate-100 p-1 rounded-lg">
                   <button
-                    key={p.id}
                     type="button"
-                    onClick={() => setActivePageIndex(idx)}
-                    className={`px-2.5 py-1.5 text-xs font-mono border shrink-0 transition-colors ${
-                      idx === activePageIndex
-                        ? 'border-neutral-950 bg-neutral-950 text-white'
-                        : 'border-neutral-300 bg-white text-neutral-700 hover:bg-neutral-50'
-                    }`}
+                    aria-label="Zoom out page"
+                    onClick={() => setZoom((z) => Math.max(0.75, Math.round((z - 0.25) * 100) / 100))}
+                    className="w-7 h-7 rounded-md inline-flex items-center justify-center text-slate-700 hover:bg-white cursor-pointer"
                   >
-                    Page {idx + 1} {p.checked ? '✓' : ''}
+                    <ZoomOut className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
-                ))}
+                  <span className="px-1.5 text-[11px] font-mono tabular-nums text-slate-700">
+                    {Math.round(zoom * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="Zoom in page"
+                    onClick={() => setZoom((z) => Math.min(2.25, Math.round((z + 0.25) * 100) / 100))}
+                    className="w-7 h-7 rounded-md inline-flex items-center justify-center text-slate-700 hover:bg-white cursor-pointer"
+                  >
+                    <ZoomIn className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Rotate page 90 degrees"
+                    onClick={() => setRotation((r) => (r + 90) % 360)}
+                    className="w-7 h-7 rounded-md inline-flex items-center justify-center text-slate-700 hover:bg-white cursor-pointer"
+                  >
+                    <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                  {(zoom !== 1 || rotation !== 0) && (
+                    <button
+                      type="button"
+                      aria-label="Reset page view"
+                      onClick={() => {
+                        setZoom(1);
+                        setRotation(0);
+                      }}
+                      className="px-1.5 h-7 rounded-md text-[11px] font-medium text-indigo-700 hover:bg-white cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
-            {/* Preview Frame */}
-            <div className="border border-neutral-200 bg-neutral-50 min-h-[340px] flex items-center justify-center p-3">
+            {/* Drag-and-Drop Preview Frame */}
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDraggingPage(true);
+              }}
+              onDragLeave={() => setIsDraggingPage(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDraggingPage(false);
+                handleFilesSelected(e.dataTransfer.files);
+              }}
+              className={`rounded-xl border transition-colors min-h-[360px] max-h-[560px] overflow-auto flex items-center justify-center p-3 ${
+                isDraggingPage
+                  ? 'border-indigo-500 bg-indigo-50/40 border-dashed'
+                  : 'border-slate-200 bg-slate-50'
+              }`}
+            >
               {activePage ? (
                 <img
                   src={activePage.dataUrl}
                   alt={`Scanned answer page ${activePageIndex + 1} for roll ${rollNumber || 'student'}`}
                   referrerPolicy="no-referrer"
-                  className="max-h-[540px] w-auto object-contain border border-neutral-200 bg-white"
+                  style={{
+                    transform: `scale(${zoom}) rotate(${rotation}deg)`,
+                    transformOrigin: 'center center',
+                  }}
+                  className="max-h-[520px] w-auto object-contain rounded border border-slate-200 bg-white transition-transform duration-150"
                 />
               ) : (
                 <div className="text-center max-w-xs space-y-2 py-12">
-                  <p className="text-sm font-medium text-neutral-800">No page image loaded</p>
-                  <p className="text-xs text-neutral-500">
-                    Scan an answer sheet page or select an already checked paper above to review and edit its marks.
+                  <Camera className="w-7 h-7 text-slate-400 mx-auto" aria-hidden="true" />
+                  <p className="text-sm font-semibold text-slate-800">
+                    Drop a scanned page here or click Scan
+                  </p>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    Images are automatically optimized to crisp 1600px JPEG for fast, accurate handwriting extraction.
                   </p>
                 </div>
               )}
             </div>
           </div>
 
-          {/* Right Pane: Question-by-Question Review, 0.5-Step Edit & Save */}
-          <div className="lg:col-span-7 border border-neutral-200 flex flex-col">
-            <div className="p-5 border-b border-neutral-200 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="text-sm font-bold text-neutral-950">
-                  Question Marks &amp; Remarks (0.5 Steps)
-                </h2>
-                <p className="text-xs text-neutral-500">
-                  AI original marks stay preserved beside your final marks. Totals are summed in code.
-                </p>
+          {/* Right Pane: Question-by-Question Review, Quick Presets & 0.5-Step Edit */}
+          <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl flex flex-col overflow-hidden">
+            <div className="p-5 border-b border-slate-200 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-950">
+                    Question Marks &amp; Remarks (0.5 Steps)
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    AI original marks stay preserved beside your final marks. Totals are summed in code.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAddManualQuestion}
+                  disabled={isLockedForTeacher}
+                  className="h-9 px-3 rounded-lg text-xs font-medium border border-slate-300 text-slate-800 hover:bg-slate-50 disabled:opacity-40 inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Add Question</span>
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={handleAddManualQuestion}
-                disabled={isLockedForTeacher}
-                className="h-8 px-3 text-xs font-medium border border-neutral-300 text-neutral-800 hover:bg-neutral-50 disabled:opacity-40 inline-flex items-center gap-1 whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Add Question</span>
-              </button>
+
+              {questions.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-[11px] text-slate-600 font-mono tabular-nums">
+                    <span>
+                      Review Progress: {verifiedQuestionsCount}/{questions.length} verified
+                    </span>
+                    <span>
+                      {totals.flaggedCount > 0 ? `${totals.flaggedCount} flagged` : 'Ready to finalize'}
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all ${
+                        totals.flaggedCount > 0 ? 'bg-amber-500' : 'bg-emerald-600'
+                      }`}
+                      style={{ width: `${(verifiedQuestionsCount / questions.length) * 100}%` }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
             {isLockedForTeacher && (
-              <div className="px-5 py-2.5 bg-neutral-100 border-b border-neutral-200 text-xs text-neutral-700">
+              <div className="px-5 py-2.5 bg-slate-100 border-b border-slate-200 text-xs text-slate-700">
                 This paper is finalized and locked. Only Academics Admin can reopen finalized papers.
               </div>
             )}
 
             {/* Questions List */}
-            <div className="divide-y divide-neutral-200">
+            <div className="divide-y divide-slate-200">
               {questions.length === 0 ? (
-                <div className="p-10 text-center text-sm text-neutral-500">
-                  Scan a page and click &ldquo;Check Page with AI&rdquo; — or load a checked paper — to inspect question marks here.
+                <div className="p-10 text-center text-sm text-slate-500">
+                  {grading
+                    ? 'Extracting handwritten answers and checking against your key...'
+                    : 'Scan a page and click “Check Page with AI” — or load a checked paper — to inspect question marks here.'}
                 </div>
               ) : (
                 questions.map((q, idx) => {
                   const isOverridden = q.teacherMarks !== q.aiMarks;
+                  const halfMark = roundToHalf(q.totalMarks / 2, q.totalMarks);
                   return (
                     <div
                       key={`${q.questionNumber}-${idx}`}
-                      className={`p-5 space-y-3 ${q.needsReview ? 'bg-amber-50/40' : 'bg-white'}`}
+                      className={`p-5 space-y-3.5 transition-colors ${
+                        q.needsReview ? 'bg-amber-50/45' : 'bg-white'
+                      }`}
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex items-center gap-2.5">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex flex-wrap items-center gap-2">
                           <input
                             type="text"
                             aria-label={`Question ${idx + 1} number`}
@@ -897,7 +1131,7 @@ export function CheckPaperView({
                             onChange={(e) =>
                               updateQuestion(idx, { questionNumber: e.target.value })
                             }
-                            className="w-20 h-8 px-2 text-xs font-mono font-bold border border-neutral-300 bg-white"
+                            className="w-20 h-9 px-2.5 rounded-lg text-xs font-mono font-bold border border-slate-300 bg-white"
                           />
                           <select
                             aria-label={`Question ${idx + 1} section`}
@@ -906,12 +1140,12 @@ export function CheckPaperView({
                             onChange={(e) =>
                               updateQuestion(idx, { section: e.target.value as 'B' | 'C' })
                             }
-                            className="h-8 px-2 text-xs border border-neutral-300 bg-white"
+                            className="h-9 px-2 rounded-lg text-xs border border-slate-300 bg-white"
                           >
                             <option value="B">Sec B</option>
                             <option value="C">Sec C</option>
                           </select>
-                          <span className="text-xs text-neutral-500 font-mono tabular-nums">
+                          <span className="text-xs text-slate-500 font-mono tabular-nums">
                             Max:
                           </span>
                           <input
@@ -925,25 +1159,39 @@ export function CheckPaperView({
                             onChange={(e) =>
                               updateQuestion(idx, { totalMarks: Number(e.target.value) })
                             }
-                            className="w-16 h-8 px-2 text-xs font-mono tabular-nums border border-neutral-300 bg-white"
+                            className="w-16 h-9 px-2 rounded-lg text-xs font-mono tabular-nums border border-slate-300 bg-white"
                           />
                         </div>
 
-                        <div className="flex items-center gap-4">
-                          {/* AI Original Mark (Read-Only Reference) */}
+                        <div className="flex items-start gap-4">
+                          {/* AI Original Mark */}
                           <div className="text-right">
-                            <div className="text-[11px] text-neutral-500">AI Original</div>
-                            <div className="text-sm font-mono tabular-nums text-neutral-600">
+                            <div className="text-[11px] text-slate-500">AI Original</div>
+                            <div className="text-sm font-mono tabular-nums text-slate-600 mt-1">
                               {q.aiMarks} / {q.totalMarks}
                             </div>
                           </div>
 
-                          {/* Teacher Final Mark Input with 0.5 step buttons */}
-                          <div>
-                            <div className="text-[11px] font-semibold text-neutral-900">
-                              Teacher Final {isOverridden ? '(Edited)' : ''}
+                          {/* Teacher Final Mark with Fitts's Law Steppers & Quick Presets */}
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2 text-[11px]">
+                              <span className="font-semibold text-slate-900">
+                                Teacher Final {isOverridden ? '(Edited)' : ''}
+                              </span>
+                              {isOverridden && !isLockedForTeacher && (
+                                <button
+                                  type="button"
+                                  onClick={() => updateQuestion(idx, { teacherMarks: q.aiMarks })}
+                                  className="inline-flex items-center gap-0.5 text-indigo-700 hover:text-indigo-900 font-medium cursor-pointer"
+                                  title="Revert to AI mark"
+                                >
+                                  <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                                  <span>Undo</span>
+                                </button>
+                              )}
                             </div>
-                            <div className="flex items-center gap-1 mt-0.5">
+
+                            <div className="flex items-center gap-1">
                               <button
                                 type="button"
                                 aria-label={`Decrease ${q.questionNumber} mark by 0.5`}
@@ -951,9 +1199,9 @@ export function CheckPaperView({
                                 onClick={() =>
                                   updateQuestion(idx, { teacherMarks: q.teacherMarks - 0.5 })
                                 }
-                                className="w-7 h-8 text-xs font-mono border border-neutral-300 hover:bg-neutral-100 disabled:opacity-40"
+                                className="w-9 h-9 rounded-lg text-sm font-mono font-semibold border border-slate-300 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
                               >
-                                -
+                                −
                               </button>
                               <input
                                 type="number"
@@ -968,7 +1216,7 @@ export function CheckPaperView({
                                     teacherMarks: Number(e.target.value),
                                   })
                                 }
-                                className="w-16 h-8 px-2 text-center text-sm font-mono font-bold tabular-nums border border-neutral-950 bg-white"
+                                className="w-16 h-9 px-2 rounded-lg text-center text-sm font-mono font-bold tabular-nums border-2 border-slate-950 bg-white"
                               />
                               <button
                                 type="button"
@@ -977,11 +1225,37 @@ export function CheckPaperView({
                                 onClick={() =>
                                   updateQuestion(idx, { teacherMarks: q.teacherMarks + 0.5 })
                                 }
-                                className="w-7 h-8 text-xs font-mono border border-neutral-300 hover:bg-neutral-100 disabled:opacity-40"
+                                className="w-9 h-9 rounded-lg text-sm font-mono font-semibold border border-slate-300 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
                               >
                                 +
                               </button>
                             </div>
+
+                            {!isLockedForTeacher && (
+                              <div className="flex items-center gap-1 text-[11px]">
+                                <button
+                                  type="button"
+                                  onClick={() => updateQuestion(idx, { teacherMarks: 0 })}
+                                  className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-mono cursor-pointer"
+                                >
+                                  0
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => updateQuestion(idx, { teacherMarks: halfMark })}
+                                  className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-mono cursor-pointer"
+                                >
+                                  Half ({halfMark})
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => updateQuestion(idx, { teacherMarks: q.totalMarks })}
+                                  className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 font-mono cursor-pointer"
+                                >
+                                  Full ({q.totalMarks})
+                                </button>
+                              </div>
+                            )}
                           </div>
 
                           {!isLockedForTeacher && (
@@ -991,7 +1265,7 @@ export function CheckPaperView({
                               onClick={() =>
                                 setQuestions((prev) => prev.filter((_, i) => i !== idx))
                               }
-                              className="p-1.5 text-neutral-400 hover:text-red-700"
+                              className="p-2 rounded-lg text-slate-400 hover:text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
                             >
                               <Trash2 className="w-4 h-4" aria-hidden="true" />
                             </button>
@@ -1000,7 +1274,7 @@ export function CheckPaperView({
                       </div>
 
                       {q.needsReview && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 bg-amber-100/70 border border-amber-300 text-xs text-amber-950">
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-lg bg-amber-100/75 border border-amber-300 text-xs text-amber-950">
                           <div className="flex items-center gap-2">
                             <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" aria-hidden="true" />
                             <span>
@@ -1011,7 +1285,7 @@ export function CheckPaperView({
                             <button
                               type="button"
                               onClick={() => updateQuestion(idx, { needsReview: false })}
-                              className="font-semibold underline underline-offset-2 whitespace-nowrap"
+                              className="h-7 px-2.5 rounded-md bg-amber-900 text-white font-semibold hover:bg-amber-950 whitespace-nowrap cursor-pointer"
                             >
                               Mark Verified
                             </button>
@@ -1029,7 +1303,7 @@ export function CheckPaperView({
                               href={src.url}
                               target="_blank"
                               rel="noreferrer"
-                              className="inline-flex items-center gap-1 underline text-neutral-700 hover:text-neutral-950"
+                              className="inline-flex items-center gap-1 underline text-slate-700 hover:text-slate-950"
                             >
                               <span>{src.title || 'Source'}</span>
                               <ExternalLink className="w-3 h-3" aria-hidden="true" />
@@ -1041,7 +1315,7 @@ export function CheckPaperView({
                       <div>
                         <label
                           htmlFor={`remark-${idx}`}
-                          className="block text-[11px] font-medium text-neutral-500 mb-1"
+                          className="block text-[11px] font-medium text-slate-500 mb-1"
                         >
                           Remark (Editable before saving)
                         </label>
@@ -1053,7 +1327,7 @@ export function CheckPaperView({
                           onChange={(e) =>
                             updateQuestion(idx, { teacherRemark: e.target.value })
                           }
-                          className="w-full p-2.5 text-xs text-neutral-900 border border-neutral-300 bg-white leading-relaxed"
+                          className="w-full p-2.5 rounded-lg text-xs text-slate-900 border border-slate-300 bg-white leading-relaxed"
                         />
                       </div>
                     </div>
@@ -1063,40 +1337,40 @@ export function CheckPaperView({
             </div>
 
             {/* Code-Computed Total Footer & Save Bar */}
-            <div className="p-5 bg-neutral-50 border-t border-neutral-200 space-y-4">
+            <div className="p-5 bg-slate-50 border-t border-slate-200 space-y-4">
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                 <div>
-                  <div className="text-neutral-500">Section A (OMR)</div>
-                  <div className="font-mono font-semibold tabular-nums text-sm text-neutral-950 mt-0.5">
+                  <div className="text-slate-500">Section A (OMR)</div>
+                  <div className="font-mono font-semibold tabular-nums text-sm text-slate-950 mt-0.5">
                     {totals.omrMarks} / {totals.omrTotal}
                   </div>
                 </div>
                 <div>
-                  <div className="text-neutral-500">AI Original Total</div>
-                  <div className="font-mono font-semibold tabular-nums text-sm text-neutral-700 mt-0.5">
+                  <div className="text-slate-500">AI Original Total</div>
+                  <div className="font-mono font-semibold tabular-nums text-sm text-slate-700 mt-0.5">
                     {totals.aiTotal} / {totals.maxMarks}
                   </div>
                 </div>
                 <div>
-                  <div className="text-neutral-500">Teacher Final Total</div>
+                  <div className="text-slate-500">Teacher Final Total</div>
                   <div
                     data-testid="teacher-final-total"
-                    className="font-mono font-bold tabular-nums text-base text-neutral-950 mt-0.5"
+                    className="font-mono font-bold tabular-nums text-base text-slate-950 mt-0.5"
                   >
                     {totals.teacherTotal} / {totals.maxMarks} ({totals.percentage}%)
                   </div>
                 </div>
                 <div>
-                  <div className="text-neutral-500">Overrides · Est. Cost</div>
-                  <div className="font-mono tabular-nums text-xs text-neutral-700 mt-1">
+                  <div className="text-slate-500">Overrides · Est. Cost</div>
+                  <div className="font-mono tabular-nums text-xs text-slate-700 mt-1">
                     {totals.overrideCount} edit{totals.overrideCount === 1 ? '' : 's'} · Rs{' '}
                     {(estCost.usd * PKR_PER_USD).toFixed(2)}
                   </div>
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-neutral-200">
-                <span className="text-xs text-neutral-500">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-slate-200">
+                <span className="text-xs text-slate-500">
                   {totals.flaggedCount > 0
                     ? `${totals.flaggedCount} flagged question(s) remaining before finalization.`
                     : 'All questions reviewed. Write the final marks onto the physical sheet and save.'}
@@ -1107,7 +1381,7 @@ export function CheckPaperView({
                     type="button"
                     disabled={saving || isLockedForTeacher}
                     onClick={() => handleSave('draft')}
-                    className="h-10 px-4 text-xs font-medium border border-neutral-300 bg-white text-neutral-900 hover:bg-neutral-100 disabled:opacity-40 whitespace-nowrap"
+                    className="h-10 px-4 rounded-lg text-xs font-medium border border-slate-300 bg-white text-slate-900 hover:bg-slate-100 disabled:opacity-40 whitespace-nowrap cursor-pointer"
                   >
                     Save Draft
                   </button>
@@ -1115,7 +1389,7 @@ export function CheckPaperView({
                     type="button"
                     disabled={saving || isLockedForTeacher}
                     onClick={() => handleSave('finalized')}
-                    className="h-10 px-5 text-xs font-medium bg-neutral-950 text-white hover:bg-neutral-800 disabled:opacity-40 inline-flex items-center gap-1.5 whitespace-nowrap"
+                    className="h-10 px-5 rounded-lg text-xs font-semibold bg-slate-950 text-white hover:bg-indigo-700 disabled:opacity-40 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
                   >
                     <Save className="w-3.5 h-3.5" aria-hidden="true" />
                     <span>{saving ? 'Saving...' : 'Save & Finalize Paper'}</span>

@@ -5,9 +5,28 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import multer from 'multer';
 import { GoogleGenAI } from '@google/genai';
+import {
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  isSmtpConfigured,
+  OtpAuthStore,
+  sendOtpEmail,
+  verifySessionToken,
+} from './server/otpAuthStore';
+import {
+  isValidEmail,
+  validateOtpCode,
+  validatePasswordPair,
+  validateRegistrationInput,
+  validateResetEmailInput,
+  validateSignInInput,
+} from './src/utils/authValidation';
+import { INITIAL_CRITERIA_TEMPLATES, SUBJECTS } from './src/data/subjects';
+import type { Exam, GradedPaper, SubjectId } from './src/types';
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
+const otpStore = new OtpAuthStore();
+const VALID_SUBJECT_IDS = new Set<string>(SUBJECTS.map((s) => s.id));
 
 // Read public Firebase web config for verifying Firebase ID tokens via Identity Toolkit REST API
 const firebaseConfigPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
@@ -46,29 +65,59 @@ const SEARCH_VERIFICATION_SUBJECTS = new Set(['physics', 'chemistry']);
 interface VerifiedUser {
   uid: string;
   email: string;
+  displayName: string;
+  role: 'admin' | 'teacher';
   emailVerified: boolean;
+  authProvider: 'otp' | 'firebase';
 }
 
 interface AuthenticatedRequest extends Request {
   authUser?: VerifiedUser;
 }
 
-// Verify Firebase ID token via Firebase Identity Toolkit (no Admin SDK IAM required)
-async function requireFirebaseAuth(
+// Verify either a signed MarkDesk OTP session token (mdk.*) or a Firebase Google ID token
+async function requireAuth(
   req: AuthenticatedRequest,
   res: Response,
   next: NextFunction
 ): Promise<void> {
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Authentication required. Please sign in with Google.' });
+    res.status(401).json({ error: 'Authentication required. Please sign in with your verified account.' });
     return;
   }
-  const idToken = header.slice('Bearer '.length).trim();
-  if (!idToken || idToken.length > 4096) {
+  const token = header.slice('Bearer '.length).trim();
+  if (!token || token.length > 4096) {
     res.status(401).json({ error: 'Invalid authentication token.' });
     return;
   }
+
+  // Path 1: MarkDesk signed OTP session token
+  if (token.startsWith('mdk.')) {
+    const payload = verifySessionToken(token);
+    if (!payload) {
+      res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
+      return;
+    }
+    const storedUser = otpStore.getUserByUid(payload.uid);
+    if (!storedUser) {
+      res.status(401).json({ error: 'Account session is no longer active. Please sign in again.' });
+      return;
+    }
+    req.authUser = {
+      uid: storedUser.uid,
+      email: storedUser.email,
+      displayName: storedUser.displayName,
+      role: storedUser.role,
+      emailVerified: true,
+      authProvider: 'otp',
+    };
+    otpStore.upsertDirectoryUser(req.authUser);
+    next();
+    return;
+  }
+
+  // Path 2: Firebase Google ID token via Identity Toolkit REST API
   if (!firebaseApiKey) {
     res.status(503).json({ error: 'Firebase configuration missing on server.' });
     return;
@@ -80,7 +129,7 @@ async function requireFirebaseAuth(
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idToken }),
+        body: JSON.stringify({ idToken: token }),
       }
     );
     if (!verifyRes.ok) {
@@ -88,22 +137,55 @@ async function requireFirebaseAuth(
       return;
     }
     const payload = (await verifyRes.json()) as {
-      users?: Array<{ localId?: string; email?: string; emailVerified?: boolean }>;
+      users?: Array<{
+        localId?: string;
+        email?: string;
+        displayName?: string;
+        emailVerified?: boolean;
+      }>;
     };
     const user = payload.users?.[0];
     if (!user?.localId || !user.emailVerified) {
-      res.status(403).json({ error: 'Verified Google account required.' });
+      res.status(403).json({ error: 'Verified email account required before using this service.' });
       return;
     }
+    const email = user.email || '';
+    const isAdmin = email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
     req.authUser = {
       uid: user.localId,
-      email: user.email || '',
+      email,
+      displayName: user.displayName || email.split('@')[0] || 'Teacher',
+      role: isAdmin ? 'admin' : 'teacher',
       emailVerified: Boolean(user.emailVerified),
+      authProvider: 'firebase',
     };
+    otpStore.upsertDirectoryUser(req.authUser);
     next();
   } catch {
     res.status(500).json({ error: 'Failed to verify authentication token.' });
   }
+}
+
+function formatSmtpSendError(error: unknown): { status: number; message: string } {
+  if (!isSmtpConfigured()) {
+    return {
+      status: 503,
+      message:
+        'Email sending is not configured yet. Add SMTP_USER (markdesksupport@gmail.com) and SMTP_PASS (your 16-letter Gmail App Password) in AI Studio Settings → Secrets.',
+    };
+  }
+  const raw = error instanceof Error ? error.message : '';
+  if (/Invalid login|Username and Password not accepted|535|EAUTH/i.test(raw)) {
+    return {
+      status: 502,
+      message:
+        'Gmail rejected the SMTP login. Double-check SMTP_USER (full Gmail address) and SMTP_PASS (16-letter Google App Password) in AI Studio Settings → Secrets.',
+    };
+  }
+  return {
+    status: 502,
+    message: 'Could not send the verification code email right now. Please try again in a moment.',
+  };
 }
 
 function resolveConfinedKeyPath(keyId: string): string | null {
@@ -233,14 +315,474 @@ async function startServer() {
   app.use(express.json({ limit: '20mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, geminiConfigured: Boolean(process.env.GEMINI_API_KEY) });
+    res.json({
+      ok: true,
+      geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+      smtpConfigured: isSmtpConfigured(),
+    });
   });
 
-  // Upload PDF Answer Key (saved securely on server disk outside client bundle)
+  // --- 6-Digit Email OTP Authentication Routes ---
+
+  app.get('/api/auth/smtp-status', (_req, res) => {
+    res.json({ configured: isSmtpConfigured() });
+  });
+
+  app.post('/api/auth/register/send-otp', async (req: Request, res: Response) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const fullName = String(body.fullName || '');
+    const email = String(body.email || '');
+    const password = String(body.password || '');
+    const confirmPassword = String(body.confirmPassword || '');
+
+    const check = validateRegistrationInput({ fullName, email, password, confirmPassword });
+    if (!check.valid) {
+      res.status(400).json({ error: check.error });
+      return;
+    }
+
+    if (!isSmtpConfigured()) {
+      const formatted = formatSmtpSendError(null);
+      res.status(formatted.status).json({ error: formatted.message });
+      return;
+    }
+
+    const result = otpStore.createRegistrationOtp({ fullName, email, password });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, retryAfterSec: result.retryAfterSec });
+      return;
+    }
+
+    try {
+      await sendOtpEmail({
+        to: result.email,
+        code: result.code,
+        purpose: 'register',
+        recipientName: fullName.trim().replace(/\s+/g, ' ').slice(0, 120),
+      });
+      res.json({
+        ok: true,
+        email: result.email,
+        message: `A 6-digit verification code has been sent to ${result.email}.`,
+      });
+    } catch (error) {
+      otpStore.clearOtp('register', result.email);
+      const formatted = formatSmtpSendError(error);
+      res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.post('/api/auth/register/verify-otp', (req: Request, res: Response) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const email = String(body.email || '');
+    const code = String(body.code || '');
+
+    if (!isValidEmail(email)) {
+      res.status(400).json({ error: 'Please provide a valid email address.' });
+      return;
+    }
+    const codeCheck = validateOtpCode(code);
+    if (!codeCheck.valid) {
+      res.status(400).json({ error: codeCheck.error });
+      return;
+    }
+
+    const result = otpStore.verifyRegistrationOtp(email, code);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      user: result.user,
+      token: result.token,
+    });
+  });
+
+  app.post('/api/auth/login', (req: Request, res: Response) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const email = String(body.email || '');
+    const password = String(body.password || '');
+
+    const check = validateSignInInput({ email, password });
+    if (!check.valid) {
+      res.status(400).json({ error: check.error });
+      return;
+    }
+
+    const result = otpStore.loginWithPassword(email, password);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      user: result.user,
+      token: result.token,
+    });
+  });
+
+  app.post('/api/auth/reset/send-otp', async (req: Request, res: Response) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const email = String(body.email || '');
+
+    const check = validateResetEmailInput(email);
+    if (!check.valid) {
+      res.status(400).json({ error: check.error });
+      return;
+    }
+
+    if (!isSmtpConfigured()) {
+      const formatted = formatSmtpSendError(null);
+      res.status(formatted.status).json({ error: formatted.message });
+      return;
+    }
+
+    const result = otpStore.createPasswordResetOtp(email);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error, retryAfterSec: result.retryAfterSec });
+      return;
+    }
+
+    if (result.shouldSendEmail && result.code) {
+      try {
+        await sendOtpEmail({
+          to: result.email,
+          code: result.code,
+          purpose: 'reset',
+          recipientName: result.displayName,
+        });
+      } catch (error) {
+        otpStore.clearOtp('reset', result.email);
+        const formatted = formatSmtpSendError(error);
+        res.status(formatted.status).json({ error: formatted.message });
+        return;
+      }
+    }
+
+    res.json({
+      ok: true,
+      email: result.email,
+      message: `If an account exists for ${result.email}, a 6-digit password reset code has been sent.`,
+    });
+  });
+
+  app.post('/api/auth/reset/verify-otp', (req: Request, res: Response) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const email = String(body.email || '');
+    const code = String(body.code || '');
+    const newPassword = String(body.newPassword || '');
+    const confirmPassword = String(body.confirmPassword || '');
+
+    if (!isValidEmail(email)) {
+      res.status(400).json({ error: 'Please provide a valid email address.' });
+      return;
+    }
+    const codeCheck = validateOtpCode(code);
+    if (!codeCheck.valid) {
+      res.status(400).json({ error: codeCheck.error });
+      return;
+    }
+    const pwCheck = validatePasswordPair(newPassword, confirmPassword);
+    if (!pwCheck.valid) {
+      res.status(400).json({ error: pwCheck.error });
+      return;
+    }
+
+    const result = otpStore.verifyPasswordResetOtp(email, code, newPassword);
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      message: 'Your password has been updated. You can now sign in with your new password.',
+    });
+  });
+
+  // --- Persistent Workspace API Routes (for OTP-authenticated Staff Accounts) ---
+
+  app.get('/api/workspace/state', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    res.json(otpStore.getWorkspaceState(req.authUser));
+  });
+
+  app.post('/api/workspace/criteria/save', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (req.authUser.role !== 'admin') {
+      res.status(403).json({ error: 'Only administrators can edit subject marking criteria.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const subjectId = String(body.subjectId || '');
+    const subjectName = String(body.subjectName || '');
+    const newText = String(body.newText || '');
+    const changeNote = String(body.changeNote || '');
+
+    if (!VALID_SUBJECT_IDS.has(subjectId)) {
+      res.status(400).json({ error: 'Invalid subject identifier.' });
+      return;
+    }
+    if (newText.trim().length < 10) {
+      res.status(400).json({ error: 'Marking criteria text is too short.' });
+      return;
+    }
+
+    const updated = otpStore.saveCriteriaVersion(
+      req.authUser,
+      subjectId as SubjectId,
+      subjectName || subjectId,
+      newText,
+      changeNote || 'Updated criteria'
+    );
+    res.json({ criteria: updated, allCriteria: otpStore.getWorkspaceState(req.authUser).criteria });
+  });
+
+  app.post('/api/workspace/criteria/init', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (req.authUser.role !== 'admin') {
+      res.status(403).json({ error: 'Only administrators can initialize marking criteria.' });
+      return;
+    }
+    const templates = SUBJECTS.map((s) => ({
+      subjectId: s.id,
+      subjectName: s.name,
+      text: INITIAL_CRITERIA_TEMPLATES[s.id],
+    }));
+    const allCriteria = otpStore.initCriteriaDefaults(req.authUser, templates);
+    res.json({ allCriteria });
+  });
+
+  // --- Admin-only Classes & Checker Assignment Routes ---
+
+  app.post('/api/workspace/classes', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (req.authUser.role !== 'admin') {
+      res.status(403).json({ error: 'Only administrators can create classes.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    try {
+      const created = otpStore.createClass(req.authUser, {
+        name: String(body.name || ''),
+        description: String(body.description || ''),
+      });
+      res.status(201).json({ schoolClass: created });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Failed to create class.' });
+    }
+  });
+
+  app.delete('/api/workspace/classes/:classId', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (req.authUser.role !== 'admin') {
+      res.status(403).json({ error: 'Only administrators can delete classes.' });
+      return;
+    }
+    try {
+      const removed = otpStore.deleteClass(req.authUser, String(req.params.classId || ''));
+      if (!removed) {
+        res.status(404).json({ error: 'Class not found.' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Cannot delete class.' });
+    }
+  });
+
+  app.post('/api/workspace/assignments', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (req.authUser.role !== 'admin') {
+      res.status(403).json({ error: 'Only administrators can assign checkers to classes.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const classId = String(body.classId || '').trim();
+    const userEmail = String(body.userEmail || '').trim();
+    const userName = typeof body.userName === 'string' ? body.userName : undefined;
+    const userUid = typeof body.userUid === 'string' ? body.userUid : undefined;
+    const rawSubjects = Array.isArray(body.subjectIds)
+      ? body.subjectIds.map(String)
+      : body.subjectId
+      ? [String(body.subjectId)]
+      : [];
+    const validSubjects = rawSubjects.filter((s) => VALID_SUBJECT_IDS.has(s)) as SubjectId[];
+
+    if (!classId || validSubjects.length === 0 || !isValidEmail(userEmail)) {
+      res.status(400).json({
+        error: 'Valid class, at least one subject, and a valid checker email are required.',
+      });
+      return;
+    }
+
+    try {
+      const assignments = otpStore.assignChecker(req.authUser, {
+        classId,
+        subjectIds: validSubjects,
+        userEmail,
+        userName,
+        userUid,
+      });
+      res.status(201).json({ assignments });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Failed to assign checker.' });
+    }
+  });
+
+  app.delete('/api/workspace/assignments/:assignmentId', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (req.authUser.role !== 'admin') {
+      res.status(403).json({ error: 'Only administrators can remove checker assignments.' });
+      return;
+    }
+    const removed = otpStore.removeAssignment(req.authUser, String(req.params.assignmentId || ''));
+    if (!removed) {
+      res.status(404).json({ error: 'Assignment not found.' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/workspace/exams', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    if (req.authUser.role !== 'admin') {
+      res.status(403).json({ error: 'Only administrators can create exams and answer keys.' });
+      return;
+    }
+    const body = (req.body || {}) as Partial<Omit<Exam, 'examId' | 'createdByUid' | 'createdAt' | 'updatedAt'>>;
+    if (!body.title || !body.subjectId || !VALID_SUBJECT_IDS.has(String(body.subjectId))) {
+      res.status(400).json({ error: 'Exam title and valid subject are required.' });
+      return;
+    }
+    try {
+      const created = otpStore.createExam(req.authUser, {
+        title: String(body.title),
+        classId: String(body.classId || ''),
+        className: String(body.className || ''),
+        subjectId: body.subjectId as SubjectId,
+        subjectName: String(body.subjectName || body.subjectId),
+        term: String(body.term || 'Term'),
+        totalMarks: Number(body.totalMarks || 75),
+        sectionAMarks: Number(body.sectionAMarks || 15),
+        sectionBMarks: Number(body.sectionBMarks || 36),
+        sectionCMarks: Number(body.sectionCMarks || 24),
+        keyId: String(body.keyId || ''),
+        keyFileName: String(body.keyFileName || ''),
+        keyNotes: String(body.keyNotes || ''),
+        omrKey: Array.isArray(body.omrKey) ? body.omrKey.map(String) : [],
+        criteriaVersionNumber: Number(body.criteriaVersionNumber || 1),
+        criteriaVersionId: String(body.criteriaVersionId || 'v1'),
+      });
+      res.status(201).json({ exam: created });
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : 'Failed to create exam.' });
+    }
+  });
+
+  app.post('/api/workspace/students', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const rollNumber = String(body.rollNumber || '').trim();
+    const fullName = String(body.fullName || '').trim();
+    const className = String(body.className || '').trim();
+    if (!rollNumber || !fullName) {
+      res.status(400).json({ error: 'Roll number and student full name are required.' });
+      return;
+    }
+    try {
+      const created = otpStore.createStudent(req.authUser, rollNumber, fullName, className);
+      res.status(201).json({ student: created });
+    } catch (error) {
+      res.status(403).json({ error: error instanceof Error ? error.message : 'Forbidden' });
+    }
+  });
+
+  app.delete('/api/workspace/students/:studentId', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    try {
+      const removed = otpStore.deleteStudent(req.authUser, String(req.params.studentId || ''));
+      if (!removed) {
+        res.status(404).json({ error: 'Student not found.' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Forbidden';
+      res.status(403).json({ error: msg });
+    }
+  });
+
+  app.post('/api/workspace/papers', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
+    const body = (req.body || {}) as {
+      paper?: Omit<GradedPaper, 'checkedByUid' | 'checkedByName' | 'createdAt' | 'updatedAt'>;
+      isExisting?: boolean;
+    };
+    const paper = body.paper;
+    if (!paper || !paper.examId || !paper.rollNumber) {
+      res.status(400).json({ error: 'Paper examId and rollNumber are required.' });
+      return;
+    }
+    try {
+      const { paperId, ...rest } = paper;
+      const saved = otpStore.saveGradedPaper(
+        req.authUser,
+        rest,
+        body.isExisting ? paperId : undefined
+      );
+      res.json({ paper: saved });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Forbidden';
+      res.status(403).json({ error: msg });
+    }
+  });
+
+  // Upload PDF Answer Key (Admin only; saved securely on server disk outside client bundle)
   app.post(
     '/api/keys/upload',
-    requireFirebaseAuth,
+    requireAuth,
     (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+      if (!req.authUser || req.authUser.role !== 'admin') {
+        res.status(403).json({ error: 'Only administrators can upload answer key PDFs.' });
+        return;
+      }
       uploadPdf.single('file')(req, res, (err: unknown) => {
         if (err) {
           const message =
@@ -281,9 +823,19 @@ async function startServer() {
     }
   );
 
-  // Download/Preview PDF Answer Key
-  app.get('/api/keys/:keyId', requireFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
+  // Download/Preview PDF Answer Key (strictly Admin OR assigned Class+Subject checker)
+  app.get('/api/keys/:keyId', requireAuth, (req: AuthenticatedRequest, res: Response) => {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Authentication required.' });
+      return;
+    }
     const keyId = String(req.params.keyId || '');
+    if (!otpStore.canActorAccessKey(req.authUser, keyId)) {
+      res.status(403).json({
+        error: 'Access denied. Ask an administrator to assign you to this class and subject before accessing its answer key.',
+      });
+      return;
+    }
     const targetPath = resolveConfinedKeyPath(keyId);
     if (!targetPath || !fs.existsSync(targetPath)) {
       res.status(404).json({ error: 'Answer key PDF not found on server.' });
@@ -295,9 +847,14 @@ async function startServer() {
   });
 
   // Grade a scanned answer sheet page for Sections B & C (NO student name ever accepted or forwarded)
-  app.post('/api/grade-page', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/grade-page', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
+      if (!req.authUser) {
+        res.status(401).json({ error: 'Authentication required.' });
+        return;
+      }
       const body = req.body as Record<string, unknown>;
+      const examId = String(body.examId || '').trim();
       const rollNumber = String(body.rollNumber || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
       const subjectId = String(body.subjectId || '').trim().toLowerCase();
       const subjectName = String(body.subjectName || subjectId).trim().slice(0, 80);
@@ -308,6 +865,19 @@ async function startServer() {
       const imageBase64 = String(body.imageBase64 || '').trim();
       const imageMimeType = String(body.imageMimeType || 'image/jpeg').trim();
       const useHighThinking = Boolean(body.useHighThinking);
+
+      if (
+        !otpStore.canActorAccessExamOrSubject(req.authUser, {
+          examId: examId || undefined,
+          keyId: keyId || undefined,
+          subjectId: VALID_SUBJECT_IDS.has(subjectId) ? (subjectId as SubjectId) : undefined,
+        })
+      ) {
+        res.status(403).json({
+          error: 'Access denied. You are not assigned by Admin to check papers for this class and subject.',
+        });
+        return;
+      }
 
       if (!rollNumber) {
         res.status(400).json({ error: 'Roll number is required.' });
@@ -424,7 +994,7 @@ async function startServer() {
   });
 
   // Multi-turn Gemini Marking Assistant Chatbot
-  app.post('/api/chat', requireFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/chat', requireAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
       const body = req.body as {
         messages?: Array<{ role?: string; content?: string }>;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Send, Sparkles } from 'lucide-react';
+import { RotateCcw, Send, Sparkles } from 'lucide-react';
 import { SUBJECTS } from '../data/subjects';
 import type { AuthUser, ChatMessage, SubjectCriteria, SubjectId } from '../types';
 
@@ -16,10 +16,18 @@ const STARTER_PROMPTS = [
   'In Computer Studies coding, a student forgot two semicolons but wrote valid C loop logic. Should I deduct half marks?',
 ];
 
+const WELCOME_MESSAGE: ChatMessage = {
+  id: 'welcome',
+  role: 'assistant',
+  content:
+    'Ask any question about Sindh Board matric marking criteria, partial-credit edge cases, 0.5-step rounding, or student answers. I automatically read the active criteria version for the subject you pick above.',
+  timestamp: new Date().toISOString(),
+};
+
 function localRubricPreviewReply(question: string, criteriaText: string, subjectName: string): string {
   const q = question.toLowerCase();
   if (q.includes('letter') || q.includes('email') || q.includes('application')) {
-    return 'Under the Teach Matric English criteria, a formal letter/email/application never receives full marks — deduct 1 mark even when format and matter are completely right (so 9/10 or 5/6 is the maximum possible). Format carries 2/6 proportionally, rounded to 0.5 steps.';
+    return 'Under the Sindh Board English criteria, a formal letter/email/application never receives full marks — deduct 1 mark even when format and matter are completely right (so 9/10 or 5/6 is the maximum possible). Format carries 2/6 proportionally, rounded to 0.5 steps.';
   }
   if (q.includes('numerical') || q.includes('formula') || q.includes('data')) {
     return 'Under the Physics/Chemistry 4-part numerical rule (Data, Formula, Solution, Result), Data + Formula earns half marks (1.5/3 on a 3-mark numerical, which scales to 2/4 on a 4-mark numerical in 0.5 steps).';
@@ -43,15 +51,7 @@ export function AssistantView({
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'welcome',
-      role: 'assistant',
-      content:
-        'Ask any question about Sindh Board matric marking criteria, partial-credit edge cases, 0.5-step rounding, or student answers. I automatically read the active criteria version for the subject you pick above.',
-      timestamp: new Date().toISOString(),
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MESSAGE]);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -143,17 +143,17 @@ export function AssistantView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-neutral-200">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-slate-200">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-neutral-950">
+          <h1 className="text-2xl font-bold tracking-tight text-slate-950">
             Marking Assistant
           </h1>
-          <p className="text-sm text-neutral-600 mt-1">
+          <p className="text-sm text-slate-600 mt-1">
             Multi-turn Sindh Board rubric advisor grounded in your active subject criteria.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <label htmlFor="chat-subject-select" className="sr-only">
             Subject context
           </label>
@@ -161,7 +161,7 @@ export function AssistantView({
             id="chat-subject-select"
             value={subjectId}
             onChange={(e) => setSubjectId(e.target.value as SubjectId)}
-            className="h-9 px-3 text-sm border border-neutral-300 bg-white"
+            className="h-10 px-3 rounded-lg text-sm border border-slate-300 bg-white text-slate-900"
           >
             {SUBJECTS.map((s) => (
               <option key={s.id} value={s.id}>
@@ -170,27 +170,41 @@ export function AssistantView({
             ))}
           </select>
 
-          <label className="inline-flex items-center gap-2 text-xs font-medium text-neutral-800 border border-neutral-300 px-3 h-9 cursor-pointer select-none">
+          <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 border border-slate-300 bg-white rounded-lg px-3 h-10 cursor-pointer select-none">
             <input
               type="checkbox"
               checked={useHighThinking}
               onChange={(e) => setUseHighThinking(e.target.checked)}
-              className="accent-neutral-950"
+              className="accent-indigo-700"
             />
-            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+            <Sparkles className="w-3.5 h-3.5 text-indigo-700" aria-hidden="true" />
             <span>High Thinking Mode</span>
           </label>
+
+          {messages.length > 1 && (
+            <button
+              type="button"
+              onClick={() => {
+                setMessages([WELCOME_MESSAGE]);
+                setError(null);
+              }}
+              className="h-10 px-3 rounded-lg text-xs font-medium border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Clear</span>
+            </button>
+          )}
         </div>
       </div>
 
       {/* Quick Starter Questions */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {STARTER_PROMPTS.map((prompt) => (
           <button
             key={prompt}
             type="button"
             onClick={() => sendMessage(prompt)}
-            className="text-left p-3 text-xs text-neutral-700 border border-neutral-200 hover:border-neutral-950 hover:text-neutral-950 transition-colors bg-white"
+            className="text-left p-3.5 rounded-xl text-xs text-slate-700 border border-slate-200 hover:border-indigo-400 hover:text-slate-950 transition-colors bg-white leading-relaxed cursor-pointer"
           >
             {prompt}
           </button>
@@ -198,7 +212,7 @@ export function AssistantView({
       </div>
 
       {/* Scrollable Conversation Thread */}
-      <div className="border border-neutral-200 flex flex-col h-[460px]">
+      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden flex flex-col h-[460px]">
         <div ref={scrollRef} className="flex-1 overflow-y-auto p-5 space-y-4">
           {messages.map((msg) => (
             <div
@@ -207,15 +221,15 @@ export function AssistantView({
                 msg.role === 'user' ? 'items-end' : 'items-start'
               }`}
             >
-              <div className="text-[11px] text-neutral-500 mb-1">
-                {msg.role === 'user' ? user.displayName : 'Marking Assistant'}
+              <div className="text-[11px] text-slate-500 mb-1">
+                {msg.role === 'user' ? user.displayName : 'MarkDesk Assistant'}
                 {msg.thinkingUsed ? ' · High Thinking' : ''}
               </div>
               <div
-                className={`max-w-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
+                className={`max-w-2xl px-4 py-3 rounded-xl text-sm leading-relaxed whitespace-pre-wrap ${
                   msg.role === 'user'
-                    ? 'bg-neutral-950 text-white'
-                    : 'bg-neutral-50 border border-neutral-200 text-neutral-900'
+                    ? 'bg-slate-950 text-white'
+                    : 'bg-slate-50 border border-slate-200 text-slate-900'
                 }`}
               >
                 {msg.content}
@@ -223,7 +237,7 @@ export function AssistantView({
             </div>
           ))}
           {sending && (
-            <div className="text-xs text-neutral-500">
+            <div className="text-xs text-slate-500">
               Thinking through {activeSubject.name} criteria...
             </div>
           )}
@@ -240,7 +254,7 @@ export function AssistantView({
             e.preventDefault();
             sendMessage(input);
           }}
-          className="p-3 border-t border-neutral-200 flex items-center gap-2 bg-white"
+          className="p-3 border-t border-slate-200 flex items-center gap-2 bg-slate-50/50"
         >
           <label htmlFor="assistant-input" className="sr-only">
             Ask a marking criteria question
@@ -251,12 +265,12 @@ export function AssistantView({
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder={`Ask about ${activeSubject.name} marking rules or edge cases...`}
-            className="flex-1 h-10 px-3 text-sm border border-neutral-300 bg-white focus:border-neutral-950"
+            className="flex-1 h-10 px-3.5 rounded-lg text-sm border border-slate-300 bg-white focus:border-indigo-600"
           />
           <button
             type="submit"
             disabled={sending || !input.trim()}
-            className="h-10 px-4 text-sm font-medium bg-neutral-950 text-white hover:bg-neutral-800 disabled:opacity-40 inline-flex items-center gap-1.5 whitespace-nowrap"
+            className="h-10 px-4 rounded-lg text-sm font-semibold bg-slate-950 text-white hover:bg-indigo-700 disabled:opacity-40 transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
             <Send className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Send</span>

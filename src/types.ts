@@ -43,9 +43,40 @@ export interface SubjectCriteria {
 
 export type OmrOption = 'A' | 'B' | 'C' | 'D' | '' | 'MULTI';
 
+export interface SchoolClass {
+  classId: string;
+  name: string;
+  description?: string;
+  createdByUid: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CheckerAssignment {
+  assignmentId: string;
+  classId: string;
+  className: string;
+  subjectId: SubjectId;
+  userUid: string;
+  userEmail: string;
+  userName: string;
+  assignedByUid: string;
+  createdAt: string;
+}
+
+export interface StaffUserSummary {
+  uid: string;
+  displayName: string;
+  email: string;
+  role: 'admin' | 'teacher';
+  createdAt: string;
+}
+
 export interface Exam {
   examId: string;
   title: string;
+  classId: string;
+  className: string;
   subjectId: SubjectId;
   subjectName: string;
   term: string;
@@ -99,6 +130,7 @@ export type PaperStatus = 'draft' | 'needs_review' | 'finalized';
 export interface GradedPaper {
   paperId: string;
   examId: string;
+  classId?: string;
   subjectId: SubjectId;
   rollNumber: string;
   criteriaVersionNumber: number;
@@ -147,6 +179,7 @@ export interface AuthUser {
   role: 'admin' | 'teacher';
   emailVerified: boolean;
   isDemo: boolean;
+  authProvider?: 'firebase' | 'otp' | 'demo';
 }
 
 export interface ChatMessage {

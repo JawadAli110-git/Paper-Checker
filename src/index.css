@@ -9,8 +9,9 @@
 @layer base {
   html {
     font-family: var(--font-sans);
-    color: #0a0a0a;
-    background-color: #ffffff;
+    color: #0f172a;
+    background-color: #f8fafc;
+    scroll-behavior: smooth;
   }
 
   h1, h2, h3, h4 {
@@ -19,10 +20,28 @@
   }
 
   button, a, input, select, textarea {
-    outline-color: #0a0a0a;
+    transition-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid #4338ca;
+    outline-offset: 2px;
   }
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
